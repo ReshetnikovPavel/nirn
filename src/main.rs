@@ -12,6 +12,7 @@ mod brightness;
 mod marquee;
 mod mpris;
 mod niri;
+mod notifications;
 mod services;
 mod system;
 pub mod theme;
