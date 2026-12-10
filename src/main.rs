@@ -14,6 +14,7 @@ mod marquee;
 mod mpris;
 mod niri;
 mod notifications;
+mod power_profile;
 mod services;
 mod system;
 pub mod theme;
@@ -56,6 +57,7 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
         Subscription::run(brightness::updates).map(Message::Brightness),
         Subscription::run(mpris::updates).map(Message::Mpris),
         Subscription::run(niri::updates).map(Message::Niri),
+        Subscription::run(power_profile::updates).map(Message::PowerProfile),
         Subscription::run(system::updates).map(Message::System),
         Subscription::run(wifi::updates).map(Message::Wifi),
     ];
@@ -77,6 +79,7 @@ struct Bar {
     memory: services::Status,
     cpu: services::Status,
     keyboard_layout: services::Status,
+    power_profile: services::Status,
     wifi: services::Status,
     track: String,
     marquee: marquee::State,
@@ -98,6 +101,7 @@ impl Default for Bar {
             memory: services::memory(None),
             cpu: services::cpu(None),
             keyboard_layout: services::Status::default(),
+            power_profile: services::Status::default(),
             wifi: services::Status::default(),
             track: String::new(),
             marquee: marquee::State::default(),
@@ -120,6 +124,7 @@ enum Message {
     Mpris(mpris::Update),
     Niri(niri::Update),
     NiriAction(Result<(), niri::Error>),
+    PowerProfile(power_profile::Update),
     System(system::Update),
     Wifi(wifi::Update),
     WorkspaceClicked(u64),
@@ -242,6 +247,16 @@ fn update(bar: &mut Bar, message: Message) -> Command<Message> {
             }
             Command::none()
         }
+        Message::PowerProfile(update) => {
+            bar.power_profile = match update {
+                Ok(snapshot) => services::power_profile(snapshot.as_ref()),
+                Err(error) => {
+                    eprintln!("{}", error);
+                    services::power_profile(None)
+                }
+            };
+            Command::none()
+        }
         Message::System(update) => {
             match update {
                 Ok(snapshot) => {
@@ -292,6 +307,7 @@ fn view(bar: &'_ Bar) -> Element<'_, Message> {
     let memory = status_view(&bar.memory, RIGHT_ICON_SIZE);
     let cpu = status_view(&bar.cpu, RIGHT_ICON_SIZE);
     let keyboard_layout = status_view(&bar.keyboard_layout, RIGHT_ICON_SIZE);
+    let power_profile = status_view(&bar.power_profile, RIGHT_ICON_SIZE);
     let battery = status_view(&bar.battery, BATTERY_ICON_SIZE);
 
     let workspaces = row(bar
@@ -315,6 +331,7 @@ fn view(bar: &'_ Bar) -> Element<'_, Message> {
             wifi,
             bluetooth,
             keyboard_layout,
+            power_profile,
             battery
         ]
         .align_y(Alignment::Center)

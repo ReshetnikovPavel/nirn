@@ -1,6 +1,6 @@
 use chrono::{Datelike as _, Timelike as _};
 
-use crate::{audio, battery, bluetooth, brightness, mpris, niri, system, wifi};
+use crate::{audio, battery, bluetooth, brightness, mpris, niri, power_profile, system, wifi};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -145,6 +145,20 @@ pub fn mpris(snapshot: Option<&mpris::Snapshot>) -> String {
         .unwrap_or_default()
 }
 
+pub fn power_profile(snapshot: Option<&power_profile::Snapshot>) -> Status {
+    let Some(snapshot) = snapshot else {
+        return Status::default();
+    };
+
+    let icon = match snapshot.profile {
+        power_profile::Profile::PowerSaver => "󰾆",
+        power_profile::Profile::Balanced => "󰾅",
+        power_profile::Profile::Performance => "󰓅",
+    };
+
+    Status::new(icon, "")
+}
+
 pub fn battery(snapshot: &battery::Snapshot) -> Status {
     let battery::Snapshot { status, percentage } = *snapshot;
 
@@ -277,6 +291,25 @@ mod tests {
         assert_eq!(cpu(None), Status::default());
         assert_eq!(memory(Some(&snapshot)), Status::new("", "5.5GB"));
         assert_eq!(cpu(Some(&snapshot)), Status::new("", "12%"));
+    }
+
+    #[test]
+    fn formats_power_profile_widget() {
+        let snapshot = |profile| power_profile::Snapshot { profile };
+
+        assert_eq!(power_profile(None), Status::default());
+        assert_eq!(
+            power_profile(Some(&snapshot(power_profile::Profile::PowerSaver))),
+            Status::new("󰾆", "")
+        );
+        assert_eq!(
+            power_profile(Some(&snapshot(power_profile::Profile::Balanced))),
+            Status::new("󰾅", "")
+        );
+        assert_eq!(
+            power_profile(Some(&snapshot(power_profile::Profile::Performance))),
+            Status::new("󰓅", "")
+        );
     }
 
     #[test]
