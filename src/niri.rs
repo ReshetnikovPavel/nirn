@@ -9,13 +9,13 @@ use iced::futures::sink::SinkExt;
 use iced::futures::{Stream, StreamExt};
 use iced::stream;
 use niri_ipc::socket::SOCKET_PATH_ENV;
-use niri_ipc::state::{EventStreamStatePart, KeyboardLayoutsState, WorkspacesState};
+use niri_ipc::state::{EventStreamStatePart, KeyboardLayoutsState, OverviewState, WorkspacesState};
 use niri_ipc::{Event, Reply, Request, Response};
 use smol::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use smol::net::unix::UnixStream;
 use smol::process::Command;
 
-pub use niri_ipc::Workspace;
+pub use niri_ipc::{Action, Workspace, WorkspaceReferenceArg};
 
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
@@ -25,6 +25,7 @@ pub type Update = Result<Snapshot, Error>;
 pub struct Snapshot {
     pub workspaces: Vec<Workspace>,
     pub keyboard: Option<Keyboard>,
+    pub overview: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,31 +76,82 @@ pub fn updates() -> impl Stream<Item = Update> {
     })
 }
 
-async fn watch(
-    output: &mut Sender<Update>,
-    short_names: &HashMap<String, String>,
-) -> Result<(), Error> {
+async fn connect() -> Result<UnixStream, Error> {
     let socket_path = std::env::var_os(SOCKET_PATH_ENV).ok_or_else(|| {
         Error::new(format!(
             "{SOCKET_PATH_ENV} is not set, are you running this within niri?"
         ))
     })?;
 
-    let mut stream = UnixStream::connect(PathBuf::from(socket_path))
+    UnixStream::connect(PathBuf::from(socket_path))
         .await
-        .map_err(|error| Error::new(format!("failed to connect to niri: {error}")))?;
+        .map_err(|error| Error::new(format!("failed to connect to niri: {error}")))
+}
 
-    let mut request = serde_json::to_vec(&Request::EventStream)
+async fn send_request(stream: &mut UnixStream, request: &Request) -> Result<(), Error> {
+    let mut request = serde_json::to_vec(request)
         .map_err(|error| Error::new(format!("failed to encode niri request: {error}")))?;
     request.push(b'\n');
     stream
         .write_all(&request)
         .await
-        .map_err(|error| Error::new(format!("failed to request niri event stream: {error}")))?;
+        .map_err(|error| Error::new(format!("failed to send niri request: {error}")))?;
     stream
         .flush()
         .await
-        .map_err(|error| Error::new(format!("failed to flush niri request: {error}")))?;
+        .map_err(|error| Error::new(format!("failed to flush niri request: {error}")))
+}
+
+pub fn workspace_click_actions(workspace: &Workspace, overview: bool) -> Vec<Action> {
+    if workspace.is_focused {
+        return vec![if overview {
+            Action::CloseOverview {}
+        } else {
+            Action::OpenOverview {}
+        }];
+    }
+
+    vec![Action::FocusWorkspace {
+        reference: WorkspaceReferenceArg::Id(workspace.id),
+    }]
+}
+
+pub async fn perform_actions(actions: impl IntoIterator<Item = Action>) -> Result<(), Error> {
+    for action in actions {
+        perform_action(action).await?;
+    }
+
+    Ok(())
+}
+
+pub async fn perform_action(action: Action) -> Result<(), Error> {
+    let mut stream = connect().await?;
+    send_request(&mut stream, &Request::Action(action)).await?;
+
+    let mut lines = BufReader::new(stream).lines();
+    let reply = lines
+        .next()
+        .await
+        .ok_or_else(|| Error::new("niri closed the socket before replying"))?
+        .map_err(|error| Error::new(format!("failed to read niri reply: {error}")))?;
+    let reply: Reply = serde_json::from_str(&reply)
+        .map_err(|error| Error::new(format!("failed to decode niri reply: {error}")))?;
+
+    match reply {
+        Ok(Response::Handled) => Ok(()),
+        Ok(response) => Err(Error::new(format!(
+            "unexpected niri reply to action: {response:?}"
+        ))),
+        Err(message) => Err(Error::new(format!("niri rejected action: {message}"))),
+    }
+}
+
+async fn watch(
+    output: &mut Sender<Update>,
+    short_names: &HashMap<String, String>,
+) -> Result<(), Error> {
+    let mut stream = connect().await?;
+    send_request(&mut stream, &Request::EventStream).await?;
 
     let mut lines = BufReader::new(stream).lines();
     let reply = lines
@@ -126,6 +178,7 @@ async fn watch(
 
     let mut workspaces = WorkspacesState::default();
     let mut keyboard = KeyboardLayoutsState::default();
+    let mut overview = OverviewState::default();
 
     while let Some(line) = lines.next().await {
         let line =
@@ -137,8 +190,12 @@ async fn watch(
             continue;
         }
 
-        apply_event(&mut workspaces, &mut keyboard, event);
-        forward(output, snapshot(&workspaces, &keyboard, short_names)).await?;
+        apply_event(&mut workspaces, &mut keyboard, &mut overview, event);
+        forward(
+            output,
+            snapshot(&workspaces, &keyboard, &overview, short_names),
+        )
+        .await?;
     }
 
     Err(Error::new("niri stopped sending events"))
@@ -152,24 +209,31 @@ fn is_relevant(event: &Event) -> bool {
             | Event::WorkspaceUrgencyChanged { .. }
             | Event::KeyboardLayoutsChanged { .. }
             | Event::KeyboardLayoutSwitched { .. }
+            | Event::OverviewOpenedOrClosed { .. }
     )
 }
 
 fn apply_event(
     workspaces: &mut WorkspacesState,
     keyboard: &mut KeyboardLayoutsState,
+    overview: &mut OverviewState,
     event: Event,
 ) {
     let event = match workspaces.apply(event) {
         Some(event) => event,
         None => return,
     };
-    let _ = keyboard.apply(event);
+    let event = match keyboard.apply(event) {
+        Some(event) => event,
+        None => return,
+    };
+    let _ = overview.apply(event);
 }
 
 fn snapshot(
     workspaces: &WorkspacesState,
     keyboard: &KeyboardLayoutsState,
+    overview: &OverviewState,
     short_names: &HashMap<String, String>,
 ) -> Snapshot {
     let mut workspaces: Vec<_> = workspaces.workspaces.values().cloned().collect();
@@ -188,6 +252,7 @@ fn snapshot(
     Snapshot {
         workspaces,
         keyboard,
+        overview: overview.is_open,
     }
 }
 
@@ -298,9 +363,10 @@ option_groups:
                 current_idx: 1,
             }),
         };
+        let overview = OverviewState { is_open: true };
         let short_names = HashMap::from([("Russian".to_owned(), "ru".to_owned())]);
 
-        let snapshot = snapshot(&workspaces, &keyboard, &short_names);
+        let snapshot = snapshot(&workspaces, &keyboard, &overview, &short_names);
 
         assert_eq!(
             snapshot
@@ -311,5 +377,57 @@ option_groups:
             vec![3, 2, 1]
         );
         assert_eq!(snapshot.keyboard.unwrap().short_name, "ru");
+        assert!(snapshot.overview);
+    }
+
+    #[test]
+    fn focused_workspace_click_toggles_overview() {
+        let focused = Workspace {
+            is_focused: true,
+            ..workspace(1, 1, "A")
+        };
+
+        assert!(matches!(
+            workspace_click_actions(&focused, false).as_slice(),
+            [Action::OpenOverview {}]
+        ));
+        assert!(matches!(
+            workspace_click_actions(&focused, true).as_slice(),
+            [Action::CloseOverview {}]
+        ));
+    }
+
+    #[test]
+    fn other_workspace_click_focuses_it() {
+        let other = workspace(2, 2, "A");
+
+        assert!(matches!(
+            workspace_click_actions(&other, false).as_slice(),
+            [Action::FocusWorkspace {
+                reference: WorkspaceReferenceArg::Id(2)
+            }]
+        ));
+        assert!(matches!(
+            workspace_click_actions(&other, true).as_slice(),
+            [Action::FocusWorkspace {
+                reference: WorkspaceReferenceArg::Id(2)
+            }]
+        ));
+    }
+
+    #[test]
+    fn applies_overview_events() {
+        let mut workspaces = WorkspacesState::default();
+        let mut keyboard = KeyboardLayoutsState::default();
+        let mut overview = OverviewState::default();
+
+        apply_event(
+            &mut workspaces,
+            &mut keyboard,
+            &mut overview,
+            Event::OverviewOpenedOrClosed { is_open: true },
+        );
+
+        assert!(overview.is_open);
     }
 }

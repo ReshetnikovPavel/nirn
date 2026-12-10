@@ -81,6 +81,8 @@ struct Bar {
     track: String,
     marquee: marquee::State,
     workspaces: Vec<niri::Workspace>,
+    overview: bool,
+    hovered_workspace: Option<u64>,
     hovered: bool,
 }
 
@@ -100,6 +102,8 @@ impl Default for Bar {
             track: String::new(),
             marquee: marquee::State::default(),
             workspaces: Vec::new(),
+            overview: false,
+            hovered_workspace: None,
             hovered: false,
         }
     }
@@ -115,8 +119,12 @@ enum Message {
     Brightness(brightness::Update),
     Mpris(mpris::Update),
     Niri(niri::Update),
+    NiriAction(Result<(), niri::Error>),
     System(system::Update),
     Wifi(wifi::Update),
+    WorkspaceClicked(u64),
+    WorkspaceEntered(u64),
+    WorkspaceExited(u64),
     MarqueeTick,
     MouseEnter,
     MouseExit,
@@ -194,6 +202,7 @@ fn update(bar: &mut Bar, message: Message) -> Command<Message> {
             match update {
                 Ok(snapshot) => {
                     bar.workspaces = snapshot.workspaces;
+                    bar.overview = snapshot.overview;
                     bar.keyboard_layout = snapshot
                         .keyboard
                         .as_ref()
@@ -205,6 +214,31 @@ fn update(bar: &mut Bar, message: Message) -> Command<Message> {
                     bar.keyboard_layout = services::Status::text("Err");
                     bar.workspaces.clear();
                 }
+            }
+            Command::none()
+        }
+        Message::NiriAction(result) => {
+            if let Err(error) = result {
+                eprintln!("{}", error);
+            }
+            Command::none()
+        }
+        Message::WorkspaceClicked(id) => {
+            let Some(workspace) = bar.workspaces.iter().find(|workspace| workspace.id == id) else {
+                return Command::none();
+            };
+
+            let actions = niri::workspace_click_actions(workspace, bar.overview);
+
+            Command::perform(niri::perform_actions(actions), Message::NiriAction)
+        }
+        Message::WorkspaceEntered(id) => {
+            bar.hovered_workspace = Some(id);
+            Command::none()
+        }
+        Message::WorkspaceExited(id) => {
+            if bar.hovered_workspace == Some(id) {
+                bar.hovered_workspace = None;
             }
             Command::none()
         }
@@ -260,7 +294,11 @@ fn view(bar: &'_ Bar) -> Element<'_, Message> {
     let keyboard_layout = status_view(&bar.keyboard_layout, RIGHT_ICON_SIZE);
     let battery = status_view(&bar.battery, BATTERY_ICON_SIZE);
 
-    let workspaces = row(bar.workspaces.iter().map(workspace_view)).spacing(14);
+    let workspaces = row(bar
+        .workspaces
+        .iter()
+        .map(|workspace| workspace_view(workspace, bar.hovered_workspace == Some(workspace.id))))
+    .spacing(6);
     let left = column![workspaces]
         .align_x(Alignment::Start)
         .width(Length::Fill);
@@ -402,10 +440,31 @@ fn hover_border_style(theme: &iced::Theme, hovered: bool) -> iced::widget::conta
     }
 }
 
-fn workspace_view(workspace: &niri::Workspace) -> Element<'_, Message> {
-    text(services::workspace_label(workspace))
-        .color(workspace_color(workspace))
+fn workspace_view(workspace: &niri::Workspace, hovered: bool) -> Element<'_, Message> {
+    let label =
+        container(text(services::workspace_label(workspace)).color(workspace_color(workspace)))
+            .padding([2, 4])
+            .style(move |theme| workspace_style(theme, hovered));
+
+    mouse_area(label)
+        .on_press(Message::WorkspaceClicked(workspace.id))
+        .on_enter(Message::WorkspaceEntered(workspace.id))
+        .on_exit(Message::WorkspaceExited(workspace.id))
+        .interaction(iced::mouse::Interaction::Pointer)
         .into()
+}
+
+fn workspace_style(theme: &iced::Theme, hovered: bool) -> iced::widget::container::Style {
+    use iced::widget::container;
+
+    container::Style {
+        background: hovered.then(|| theme.palette().primary.scale_alpha(0.18).into()),
+        border: iced::border::Border {
+            radius: 6.0.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 fn workspace_color(workspace: &niri::Workspace) -> Color {
