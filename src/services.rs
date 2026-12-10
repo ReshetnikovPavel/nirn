@@ -1,6 +1,6 @@
 use chrono::{Datelike as _, Timelike as _};
 
-use crate::{audio, battery, brightness, mpris, niri, system, wifi};
+use crate::{audio, battery, bluetooth, brightness, mpris, niri, system, wifi};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -57,6 +57,22 @@ pub fn wifi(snapshot: Option<&wifi::Snapshot>) -> Status {
     };
 
     Status::new(icon, snapshot.ssid.clone())
+}
+
+pub fn bluetooth(snapshot: Option<&bluetooth::Snapshot>) -> Status {
+    let Some(snapshot) = snapshot else {
+        return Status::default();
+    };
+
+    if !snapshot.powered {
+        return Status::new("󰂲", "");
+    }
+
+    match snapshot.connected.as_slice() {
+        [] => Status::new("󰂯", ""),
+        [device] => Status::new("󰂱", device.clone()),
+        [first, rest @ ..] => Status::new("󰂱", format!("{first} +{}", rest.len())),
+    }
 }
 
 pub fn brightness(snapshot: Option<&brightness::Snapshot>) -> Status {
@@ -190,6 +206,29 @@ mod tests {
         assert_eq!(wifi(Some(&snapshot(80))), Status::new("󰤥", "pavelresh"));
         assert_eq!(wifi(Some(&snapshot(81))), Status::new("󰤨", "pavelresh"));
         assert_eq!(wifi(Some(&snapshot(100))), Status::new("󰤨", "pavelresh"));
+    }
+
+    #[test]
+    fn formats_bluetooth_widget() {
+        let snapshot = |powered, connected: &[&str]| bluetooth::Snapshot {
+            powered,
+            connected: connected
+                .iter()
+                .map(|device| (*device).to_owned())
+                .collect(),
+        };
+
+        assert_eq!(bluetooth(None), Status::default());
+        assert_eq!(bluetooth(Some(&snapshot(false, &[]))), Status::new("󰂲", ""));
+        assert_eq!(bluetooth(Some(&snapshot(true, &[]))), Status::new("󰂯", ""));
+        assert_eq!(
+            bluetooth(Some(&snapshot(true, &["Headphones"]))),
+            Status::new("󰂱", "Headphones")
+        );
+        assert_eq!(
+            bluetooth(Some(&snapshot(true, &["Headphones", "Mouse"]))),
+            Status::new("󰂱", "Headphones +1")
+        );
     }
 
     #[test]

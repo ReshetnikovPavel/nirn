@@ -8,6 +8,7 @@ use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 use iced_layershell::to_layer_message;
 mod audio;
 mod battery;
+mod bluetooth;
 mod brightness;
 mod marquee;
 mod mpris;
@@ -51,6 +52,7 @@ fn subscription(bar: &Bar) -> Subscription<Message> {
         time::every(Duration::from_secs(1)).map(|_| Message::Tick1s),
         Subscription::run(audio::updates).map(Message::Audio),
         Subscription::run(battery::updates).map(Message::Battery),
+        Subscription::run(bluetooth::updates).map(Message::Bluetooth),
         Subscription::run(brightness::updates).map(Message::Brightness),
         Subscription::run(mpris::updates).map(Message::Mpris),
         Subscription::run(niri::updates).map(Message::Niri),
@@ -70,6 +72,7 @@ struct Bar {
     audio: services::Status,
     microphone: services::Status,
     battery: services::Status,
+    bluetooth: services::Status,
     brightness: services::Status,
     memory: services::Status,
     cpu: services::Status,
@@ -88,6 +91,7 @@ impl Default for Bar {
             audio: services::audio(None),
             microphone: services::microphone(None),
             battery: services::Status::default(),
+            bluetooth: services::Status::default(),
             brightness: services::brightness(None),
             memory: services::memory(None),
             cpu: services::cpu(None),
@@ -107,6 +111,7 @@ enum Message {
     Tick1s,
     Audio(audio::Update),
     Battery(battery::Update),
+    Bluetooth(bluetooth::Update),
     Brightness(brightness::Update),
     Mpris(mpris::Update),
     Niri(niri::Update),
@@ -145,6 +150,16 @@ fn update(bar: &mut Bar, message: Message) -> Command<Message> {
                 Err(error) => {
                     eprintln!("{}", error);
                     services::Status::text("Err")
+                }
+            };
+            Command::none()
+        }
+        Message::Bluetooth(update) => {
+            bar.bluetooth = match update {
+                Ok(snapshot) => services::bluetooth(snapshot.as_ref()),
+                Err(error) => {
+                    eprintln!("{}", error);
+                    services::bluetooth(None)
                 }
             };
             Command::none()
@@ -236,6 +251,7 @@ fn update(bar: &mut Bar, message: Message) -> Command<Message> {
 fn view(bar: &'_ Bar) -> Element<'_, Message> {
     let clock = text(&bar.clock).center();
     let wifi = status_view(&bar.wifi, RIGHT_ICON_SIZE);
+    let bluetooth = status_view(&bar.bluetooth, RIGHT_ICON_SIZE);
     let audio = status_view(&bar.audio, RIGHT_ICON_SIZE);
     let microphone = status_view(&bar.microphone, RIGHT_ICON_SIZE);
     let brightness = status_view(&bar.brightness, RIGHT_ICON_SIZE);
@@ -259,6 +275,7 @@ fn view(bar: &'_ Bar) -> Element<'_, Message> {
             microphone,
             brightness,
             wifi,
+            bluetooth,
             keyboard_layout,
             battery
         ]
