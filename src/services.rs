@@ -56,7 +56,7 @@ pub fn wifi(snapshot: Option<&wifi::Snapshot>) -> Status {
         _ => "󰤨",
     };
 
-    Status::new(icon, snapshot.ssid.clone())
+    Status::new(icon, "")
 }
 
 pub fn bluetooth(snapshot: Option<&bluetooth::Snapshot>) -> Status {
@@ -70,8 +70,7 @@ pub fn bluetooth(snapshot: Option<&bluetooth::Snapshot>) -> Status {
 
     match snapshot.connected.as_slice() {
         [] => Status::new("󰂯", ""),
-        [device] => Status::new("󰂱", device.clone()),
-        [first, rest @ ..] => Status::new("󰂱", format!("{first} +{}", rest.len())),
+        _ => Status::new("󰂱", ""),
     }
 }
 
@@ -210,16 +209,16 @@ mod tests {
         };
 
         assert_eq!(wifi(None), Status::new("󰤮", ""));
-        assert_eq!(wifi(Some(&snapshot(0))), Status::new("󰤯", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(20))), Status::new("󰤯", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(21))), Status::new("󰤟", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(40))), Status::new("󰤟", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(41))), Status::new("󰤢", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(60))), Status::new("󰤢", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(61))), Status::new("󰤥", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(80))), Status::new("󰤥", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(81))), Status::new("󰤨", "pavelresh"));
-        assert_eq!(wifi(Some(&snapshot(100))), Status::new("󰤨", "pavelresh"));
+        assert_eq!(wifi(Some(&snapshot(0))), Status::new("󰤯", ""));
+        assert_eq!(wifi(Some(&snapshot(20))), Status::new("󰤯", ""));
+        assert_eq!(wifi(Some(&snapshot(21))), Status::new("󰤟", ""));
+        assert_eq!(wifi(Some(&snapshot(40))), Status::new("󰤟", ""));
+        assert_eq!(wifi(Some(&snapshot(41))), Status::new("󰤢", ""));
+        assert_eq!(wifi(Some(&snapshot(60))), Status::new("󰤢", ""));
+        assert_eq!(wifi(Some(&snapshot(61))), Status::new("󰤥", ""));
+        assert_eq!(wifi(Some(&snapshot(80))), Status::new("󰤥", ""));
+        assert_eq!(wifi(Some(&snapshot(81))), Status::new("󰤨", ""));
+        assert_eq!(wifi(Some(&snapshot(100))), Status::new("󰤨", ""));
     }
 
     #[test]
@@ -237,11 +236,11 @@ mod tests {
         assert_eq!(bluetooth(Some(&snapshot(true, &[]))), Status::new("󰂯", ""));
         assert_eq!(
             bluetooth(Some(&snapshot(true, &["Headphones"]))),
-            Status::new("󰂱", "Headphones")
+            Status::new("󰂱", "")
         );
         assert_eq!(
             bluetooth(Some(&snapshot(true, &["Headphones", "Mouse"]))),
-            Status::new("󰂱", "Headphones +1")
+            Status::new("󰂱", "")
         );
     }
 
