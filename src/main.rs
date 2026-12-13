@@ -16,6 +16,7 @@ mod niri;
 mod notifications;
 mod power_profile;
 mod services;
+mod sleep_inhibitor;
 mod system;
 pub mod theme;
 mod wifi;
@@ -81,6 +82,8 @@ struct Bar {
     keyboard_layout: services::Status,
     power_profile: services::Status,
     wifi: services::Status,
+    sleep_inhibitor: Option<sleep_inhibitor::Inhibitor>,
+    sleep_inhibiting: bool,
     track: String,
     marquee: marquee::State,
     workspaces: Vec<niri::Workspace>,
@@ -103,6 +106,8 @@ impl Default for Bar {
             keyboard_layout: services::Status::default(),
             power_profile: services::Status::default(),
             wifi: services::Status::default(),
+            sleep_inhibitor: None,
+            sleep_inhibiting: false,
             track: String::new(),
             marquee: marquee::State::default(),
             workspaces: Vec::new(),
@@ -125,8 +130,10 @@ enum Message {
     Niri(niri::Update),
     NiriAction(Result<(), niri::Error>),
     PowerProfile(power_profile::Update),
+    SleepInhibitor(Result<sleep_inhibitor::Inhibitor, sleep_inhibitor::Error>),
     System(system::Update),
     Wifi(wifi::Update),
+    ToggleSleepInhibitor,
     WorkspaceClicked(u64),
     WorkspaceEntered(u64),
     WorkspaceExited(u64),
@@ -257,6 +264,22 @@ fn update(bar: &mut Bar, message: Message) -> Command<Message> {
             };
             Command::none()
         }
+        Message::SleepInhibitor(result) => {
+            bar.sleep_inhibiting = false;
+            match result {
+                Ok(inhibitor) => bar.sleep_inhibitor = Some(inhibitor),
+                Err(error) => eprintln!("{}", error),
+            }
+            Command::none()
+        }
+        Message::ToggleSleepInhibitor => {
+            if bar.sleep_inhibitor.take().is_some() || bar.sleep_inhibiting {
+                Command::none()
+            } else {
+                bar.sleep_inhibiting = true;
+                Command::perform(sleep_inhibitor::inhibit(), Message::SleepInhibitor)
+            }
+        }
         Message::System(update) => {
             match update {
                 Ok(snapshot) => {
@@ -308,6 +331,11 @@ fn view(bar: &'_ Bar) -> Element<'_, Message> {
     let cpu = status_view(&bar.cpu, RIGHT_ICON_SIZE);
     let keyboard_layout = status_view(&bar.keyboard_layout, RIGHT_ICON_SIZE);
     let power_profile = status_view(&bar.power_profile, RIGHT_ICON_SIZE);
+    let sleep_inhibitor = toggle_view(
+        services::sleep_inhibitor(bar.sleep_inhibitor.is_some()).icon,
+        RIGHT_ICON_SIZE,
+        Message::ToggleSleepInhibitor,
+    );
     let battery = status_view(&bar.battery, BATTERY_ICON_SIZE);
 
     let workspaces = row(bar
@@ -332,6 +360,7 @@ fn view(bar: &'_ Bar) -> Element<'_, Message> {
             bluetooth,
             keyboard_layout,
             power_profile,
+            sleep_inhibitor,
             battery
         ]
         .align_y(Alignment::Center)
@@ -455,6 +484,13 @@ fn hover_border_style(theme: &iced::Theme, hovered: bool) -> iced::widget::conta
         },
         ..Default::default()
     }
+}
+
+fn toggle_view(icon: String, icon_size: f32, message: Message) -> Element<'static, Message> {
+    mouse_area(text(icon).size(icon_size).center())
+        .on_press(message)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .into()
 }
 
 fn workspace_view(workspace: &niri::Workspace, hovered: bool) -> Element<'_, Message> {

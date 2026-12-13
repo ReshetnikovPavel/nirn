@@ -158,6 +158,12 @@ pub fn power_profile(snapshot: Option<&power_profile::Snapshot>) -> Status {
     Status::new(icon, "")
 }
 
+pub fn sleep_inhibitor(inhibited: bool) -> Status {
+    let icon = if inhibited { "󰒳" } else { "󰒲" };
+
+    Status::new(icon, "")
+}
+
 pub fn battery(snapshot: &battery::Snapshot) -> Status {
     let battery::Snapshot { status, percentage } = *snapshot;
 
@@ -309,6 +315,12 @@ mod tests {
             power_profile(Some(&snapshot(power_profile::Profile::Performance))),
             Status::new("󰓅", "")
         );
+    }
+
+    #[test]
+    fn formats_sleep_inhibitor_widget() {
+        assert_eq!(sleep_inhibitor(false), Status::new("󰒲", ""));
+        assert_eq!(sleep_inhibitor(true), Status::new("󰒳", ""));
     }
 
     #[test]
